@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculator</title>
+<meta name="claude:search" content="A calculator with addition, subtraction, multiplication, division, percent and parentheses. Type with the on-screen keys or a keyboard, see a live preview, and reuse past results from the history list.">
+<style>
+  :root { --bg:#eef0f4; --card:#fff; --text:#16181d; --muted:#6b7080; --key:#f2f3f6; --op:#e3e8ff; --opt:#2b44c7; --eq:#3451e0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#101216; --card:#1a1d23; --text:#eceef3; --muted:#969cac; --key:#262a33; --op:#2a3360; --opt:#c3ceff; --eq:#4a66f0; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:16px; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { width:100%; max-width:360px; background:var(--card); border-radius:24px; padding:18px; box-shadow:0 12px 40px rgb(0 0 0 / .14); }
+  .screen { text-align:right; padding:12px 6px 16px; }
+  #expr, #out { overflow-x:auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  #expr { font-size:2.2rem; min-height:2.8rem; }
+  #out { font-size:1.2rem; min-height:1.6rem; color:var(--muted); }
+  .keys { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  button { font:inherit; font-size:1.35rem; border:0; border-radius:14px; padding:16px 0; background:var(--key); color:var(--text); cursor:pointer; touch-action:manipulation; }
+  button:hover { filter:brightness(1.08); }
+  button:active { transform:scale(.96); }
+  button:focus-visible { outline:3px solid var(--eq); outline-offset:2px; }
+  .op { background:var(--op); color:var(--opt); }
+  .eq { background:var(--eq); color:#fff; }
+  details { margin-top:14px; color:var(--muted); }
+  summary { cursor:pointer; }
+  #history { list-style:none; margin:8px 0 0; padding:0; max-height:160px; overflow-y:auto; }
+  #history button { width:100%; text-align:right; font-size:1rem; padding:6px 8px; background:none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="screen" aria-live="polite">
+    <div id="expr">0</div>
+    <div id="out"></div>
+  </div>
+  <div class="keys" id="keys"></div>
+  <details><summary>History</summary><ul id="history"></ul></details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const OPS = "+−×÷";
+let state = { expr: "", done: false, history: [] };
+
+// Small recursive-descent parser, so no eval.
+function evaluate(src) {
+  const tokens = src.match(/\d*\.?\d+(?:e[+-]?\d+)?\.?|\d+\.|[+−×÷()%]/g) || [];
+  let i = 0;
+  function sum() {
+    let v = product().v;
+    while (tokens[i] === "+" || tokens[i] === "−") {
+      const sign = tokens[i++] === "+" ? 1 : -1;
+      const t = product();
+      v += sign * (t.percent ? v * t.v : t.v); // 200+10% = 220
+    }
+    return v;
+  }
+  function product() {
+    let t = unary();
+    while (tokens[i] === "×" || tokens[i] === "÷" || tokens[i] === "(") {
+      const op = tokens[i] === "(" ? "×" : tokens[i++];
+      const r = unary().v;
+      t = { v: op === "×" ? t.v * r : t.v / r, percent: false };
+    }
+    return t;
+  }
+  function unary() {
+    if (tokens[i] === "−") { i++; const t = unary(); return { v: -t.v, percent: t.percent }; }
+    let v;
+    if (tokens[i] === "(") {
+      i++; v = sum();
+      if (tokens[i] === ")") i++;
+    } else {
+      v = parseFloat(tokens[i++]);
+    }
+    let percent = false;
+    while (tokens[i] === "%") { i++; v /= 100; percent = true; }
+    return { v, percent };
+  }
+  const result = sum();
+  return i === tokens.length ? result : NaN;
+}
+
+const format = n => String(Number(n.toPrecision(12))).replace("-", "−");
+
+function press(key) {
+  let e = state.expr;
+  const last = e.slice(-1);
+  const number = (e.match(/[\d.]*$/) || [""])[0];
+  if (key === "C") e = "";
+  else if (key === "⌫") e = state.done ? "" : e.slice(0, -1);
+  else if (key === "=") {
+    const v = evaluate(e);
+    if (!e) return;
+    if (!Number.isFinite(v)) { render("Can't calculate that"); return; }
+    const r = format(v);
+    state.history = [{ expr: e, result: r }, ...state.history].slice(0, 30);
+    state.expr = r; state.done = true;
+    render(); return;
+  } else if (OPS.includes(key)) {
+    if (!e || last === "(") { if (key === "−") e += key; }
+    else if (OPS.includes(last)) {
+      if (key === "−" && (last === "×" || last === "÷")) e += key;
+      else {
+        const trimmed = e.replace(/[+−×÷]+$/, "");
+        if (trimmed && !trimmed.endsWith("(")) e = trimmed + key;
+      }
+    } else e += key;
+  } else {
+    if (state.done && /[\d.(]/.test(key)) e = "";
+    const num = state.done ? "" : number;
+    const prev = e.slice(-1);
+    if (/\d/.test(key)) e += (prev === ")" || prev === "%" ? "×" : "") + key;
+    else if (key === ".") { if (!num.includes(".")) e += num ? "." : (prev === ")" || prev === "%" ? "×0." : "0."); }
+    else if (key === "%") { if (/[\d.)%]/.test(prev)) e += "%"; }
+    else if (key === "( )") {
+      const open = e.split("(").length - e.split(")").length;
+      e += open > 0 && /[\d.)%]/.test(prev) ? ")" : "(";
+    }
+  }
+  state.expr = e; state.done = false;
+  render();
+}
+
+function render(message) {
+  $("expr").textContent = state.expr || "0";
+  let preview = "";
+  if (!state.done && /[+−×÷%(]/.test(state.expr.slice(1))) {
+    const v = evaluate(state.expr);
+    if (Number.isFinite(v)) preview = "= " + format(v);
+  }
+  $("out").textContent = message || preview;
+  $("expr").scrollLeft = $("expr").scrollWidth;
+  $("history").replaceChildren(...state.history.map(h => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.textContent = h.expr + " = " + h.result;
+    b.onclick = () => { state.expr = h.result; state.done = true; render(); };
+    li.append(b);
+    return li;
+  }));
+}
+
+const names = { "C": "Clear", "⌫": "Backspace", "( )": "Parentheses", "÷": "Divide", "×": "Multiply", "−": "Subtract", "+": "Add", "=": "Equals" };
+for (const key of ["C","( )","%","÷","7","8","9","×","4","5","6","−","1","2","3","+","0",".","⌫","="]) {
+  const b = document.createElement("button");
+  b.textContent = key;
+  if (names[key]) b.setAttribute("aria-label", names[key]);
+  if (key === "=") b.className = "eq";
+  else if (!/[\d.]/.test(key)) b.className = "op";
+  b.onclick = () => press(key);
+  $("keys").append(b);
+}
+
+const keymap = { "*":"×", "x":"×", "/":"÷", "-":"−", "Enter":"=", "Backspace":"⌫", "Escape":"C", "Delete":"C", "(":"( )", ")":"( )" };
+addEventListener("keydown", ev => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  // Let Enter activate a focused history entry or summary.
+  if (ev.key === "Enter" && ev.target.closest && ev.target.closest("details")) return;
+  const key = keymap[ev.key] || ev.key;
+  if (/^[\d.%+=]$/.test(key) || ["×","÷","−","⌫","C","( )"].includes(key)) {
+    ev.preventDefault();
+    press(key);
+  }
+});
+
+function start(saved) {
+  if (saved && saved.history) state = saved;
+  render();
+}
+window.claude?.hot?.snapshot(() => state);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
